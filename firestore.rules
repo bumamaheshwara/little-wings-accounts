@@ -89,6 +89,9 @@ service cloud.firestore {
       allow update: if accOwner();
       allow delete: if accOwner() || (accMember() && resource.data.by == request.auth.uid);
     }
+    match /acc_import/{id} {
+      allow read, delete: if accOwner();
+    }
     match /{coll}/{id} {
       allow read: if coll.matches('acc_(students|expenses|income|staff|photos|settings)')
                   && (accOwner() || accMember());
