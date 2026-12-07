@@ -218,7 +218,7 @@ tfoot td{background:var(--accent-soft)}
   async function signIn(){const pr=new firebase.auth.GoogleAuthProvider();pr.setCustomParameters({prompt:'select_account'});
     try{await auth.signInWithPopup(pr)}catch(e){if(e&&(e.code==='auth/popup-blocked'||e.code==='auth/operation-not-supported-in-this-environment'))return auth.signInWithRedirect(pr);
       if(e&&e.code!=='auth/popup-closed-by-user'&&e.code!=='auth/cancelled-popup-request')show('signin','',e.code==='auth/unauthorized-domain'?'This web address is not yet allowed for sign-in. The owner needs to add it in Firebase Authentication settings.':'Sign-in did not finish. Please try again.')}}
-  function open(u,isOwner){gate.style.display='none';who.hidden=false;who.innerHTML=`${esc(u.email)}${isOwner?' · owner':''}<button id="w-out">Sign out</button>`;document.getElementById('w-out').onclick=()=>auth.signOut().then(()=>location.reload());ready({u,isOwner})}
+  function open(u,isOwner){gate.style.display='none';window.lwAccount={email:u.email,name:u.displayName||'',owner:isOwner,signOut:()=>auth.signOut().then(()=>location.reload())};ready({u,isOwner})}
   let started=false;
   auth.onAuthStateChanged(async u=>{if(!u){show('signin');return}if(started)return;started=true;
     const email=(u.email||'').toLowerCase(),ref=fs.doc(P+'members/'+u.uid);
@@ -506,11 +506,11 @@ async function regAct(a){const d=S.reg.d;
 
 /* ---------- access: who may open the accounts (owner only) ---------- */
 const MST={pending:['warn','Waiting'],approved:['good','Management'],removed:['bad','No access'],owner:['good','Owner']};
-V.access={title:'Access',sub:()=>'People who signed in with Gmail. Approve management to let them see the accounts and send changes for your approval.',
+V.access={title:'Access',sub:()=>S.owner?'Your account, and the people who asked to join. Approve management to let them see the accounts and send changes for your approval.':'Your account',
  tools:()=>'',
- body(){const order={pending:0,approved:1,owner:2,removed:3};const list=[...S.members].sort((a,b)=>(order[a.status]??9)-(order[b.status]??9)||(a.email||'').localeCompare(b.email||''));
+ body(){const ac=window.lwAccount||{};const me=`<div class="card pad" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between"><div><h2>Signed in</h2><div class="sub">${esc(ac.email||'')}${ac.owner?' \u00b7 owner':' \u00b7 management'}</div></div><button class="btn danger" data-act="sign-out">Sign out</button></div>`;if(!S.owner)return me;const order={pending:0,approved:1,owner:2,removed:3};const list=[...S.members].sort((a,b)=>(order[a.status]??9)-(order[b.status]??9)||(a.email||'').localeCompare(b.email||''));
   const empty=!S.students.length&&!S.expenses.length;
-  return `${list.length?`<div class="card tw" style="margin-bottom:14px"><table><thead><tr><th>Name</th><th>Gmail</th><th>Access</th><th></th></tr></thead><tbody>${list.map(m=>{const[c,l]=MST[m.status]||['','Unknown'];return `<tr><td><b>${esc(m.name||'—')}</b></td><td>${esc(m.email||'')}</td><td><span class="chip ${c}">${l}</span></td><td class="num">${m.status==='owner'?'':m.status==='approved'?`<button class="btn sm danger" data-act="mem-set" data-id="${esc(m.id)}" data-st="removed">Remove</button>`:`<button class="btn sm pri" data-act="mem-set" data-id="${esc(m.id)}" data-st="approved">Approve as management</button>${m.status==='pending'?` <button class="btn sm" data-act="mem-set" data-id="${esc(m.id)}" data-st="removed">Refuse</button>`:''}`}</td></tr>`}).join('')}</tbody></table></div>`:'<div class="card empty" style="margin-bottom:14px">Nobody has asked to join yet. Share this website\'s address with management; they sign in with Gmail and appear here.</div>'}
+  return me+`${list.length?`<div class="card tw" style="margin-bottom:14px"><table><thead><tr><th>Name</th><th>Gmail</th><th>Access</th><th></th></tr></thead><tbody>${list.map(m=>{const[c,l]=MST[m.status]||['','Unknown'];return `<tr><td><b>${esc(m.name||'—')}</b></td><td>${esc(m.email||'')}</td><td><span class="chip ${c}">${l}</span></td><td class="num">${m.status==='owner'?'':m.status==='approved'?`<button class="btn sm danger" data-act="mem-set" data-id="${esc(m.id)}" data-st="removed">Remove</button>`:`<button class="btn sm pri" data-act="mem-set" data-id="${esc(m.id)}" data-st="approved">Approve as management</button>${m.status==='pending'?` <button class="btn sm" data-act="mem-set" data-id="${esc(m.id)}" data-st="removed">Refuse</button>`:''}`}</td></tr>`}).join('')}</tbody></table></div>`:'<div class="card empty" style="margin-bottom:14px">Nobody has asked to join yet. Share this website\'s address with management; they sign in with Gmail and appear here.</div>'}
   <div class="card pad"><h2>Backup</h2><p class="sub" style="margin:6px 0 12px">Download everything as one file, or load a backup file${empty?' (use this once to bring in the data from the Claude version of the app)':''}.</p>
   <button class="btn" data-act="bk-save">Download backup</button> <label class="btn">Load backup file<input type="file" id="bk-file" accept=".json,application/json" hidden></label></div>`}};
 const BK=['students','expenses','income','staff','photos','settings'];
@@ -524,8 +524,22 @@ async function bkLoad(file){if(!file||!S.owner)return;let o;try{o=JSON.parse(awa
   toast(ok===docs.length?'Backup loaded: '+ok+' records':'Loaded '+ok+' of '+docs.length+' records. Load the file again to finish.')}
 document.addEventListener('change',ev=>{if(ev.target.id==='bk-file'){bkLoad(ev.target.files[0]);ev.target.value=''}});
 
+function parseCompact(t){const o={app:'little-wings-accounts',students:[],expenses:[],income:[],staff:[],photos:[],settings:[]},stu={};
+  for(const line of t.split('^')){const f=line.split('~'),k=f.shift();
+    if(k==='S'){const s={id:f[0],name:f[1],payments:[],status:'Active'};if(f[2])s.fee=Number(f[2]);if(f[3])s.notes=f[3];stu[s.id]=s;o.students.push(s)}
+    else if(k==='P'){const s=stu[f[0]];if(!s)continue;const p={id:f[1],amount:Number(f[2]),type:f[3]};if(f[4])p.date=f[4];if(f[5])p.mode=f[5];if(f[6])p.by=f[6];if(f[7])p.note=f[7];s.payments.push(p)}
+    else if(k==='E'){const e={id:f[0],amount:Number(f[1]),by:f[2],cat:f[3],date:f[4],desc:f[5],kind:f[6]};if(f[7])e.note=f[7];if(f[8])e.month=f[8];if(f[9])e.staff=f[9];o.expenses.push(e)}
+    else if(k==='T')o.staff.push({id:f[0],name:f[1],role:f[2],salary:Number(f[3]),status:'Active'});
+    else if(k==='Y')o.settings.push({id:'idcard',address:'',email:'',established:'',phone:'',principal:'',timings:'',year:f[0]})}
+  return o}
+async function autoImport(){try{const r=S.db.doc('import/data');const g=await r.get();if(!g||!g.exists)return;const d=g.data();if(!d||(typeof d.json!=='string'&&typeof d.txt!=='string'))return;
+  const o=typeof d.txt==='string'?parseCompact(d.txt):JSON.parse(d.json);if(!o||o.app!=='little-wings-accounts')return;
+  const docs=BK.flatMap(n=>(Array.isArray(o[n])?o[n]:[]).filter(x=>x&&typeof x.id==='string'&&/^[A-Za-z0-9_-]+$/.test(x.id)).map(x=>[n,x]));
+  toast('Loading '+docs.length+' records…');let ok=0;
+  for(const[n,x] of docs){try{await S.db.doc(n+'/'+x.id).set(strip(x));ok++}catch(e){}}
+  if(ok===docs.length){await r.delete();toast('All '+ok+' records loaded')}else toast('Loaded '+ok+' of '+docs.length+'. Reload the page to finish.')}catch(e){console.error(e)}}
 /* ---------- render ---------- */
-function renderNav(){const nd=active().filter(s=>calc(s).due>0).length;$('#nav').innerHTML=VIEWS.filter(([k])=>k!=='access'||S.owner).map(([k,l])=>`<a href="#${k}" class="${k===S.view?'on':''}"><span>${l}</span>${k==='fees'&&nd?`<small>${nd}</small>`:''}${k==='approvals'&&npend()?`<small>${npend()}</small>`:''}${k==='access'&&S.members.filter(m=>m.status==='pending').length?`<small>${S.members.filter(m=>m.status==='pending').length}</small>`:''}</a>`).join('')}
+function renderNav(){const nd=active().filter(s=>calc(s).due>0).length;$('#nav').innerHTML=VIEWS.map(([k,l])=>`<a href="#${k}" class="${k===S.view?'on':''}"><span>${l}</span>${k==='fees'&&nd?`<small>${nd}</small>`:''}${k==='approvals'&&npend()?`<small>${npend()}</small>`:''}${k==='access'&&S.members.filter(m=>m.status==='pending').length?`<small>${S.members.filter(m=>m.status==='pending').length}</small>`:''}</a>`).join('')}
 function banner(){if(S.state==='nodb')return '<div class="note">Saved data cannot be opened. Check your internet connection and reload the page.</div>';if(S.state==='slow')return '<div class="note">Saved data cannot be reached yet. Still trying; what you see may be out of date.</div>';if(S.state==='loading')return '<div class="note">Loading saved data…</div>';return apBanner()}
 function render(full){const v=V[S.view];renderNav();const m=$('#main');
   if(full||!$('#body')){m.innerHTML=`<div class="head"><div><h1>${v.title}</h1><div class="sub">${v.sub()}</div></div></div><div id="ban"></div><div class="tools" id="tools">${v.tools()}</div><div id="body"></div>`}
@@ -533,7 +547,7 @@ function render(full){const v=V[S.view];renderNav();const m=$('#main');
   $('#ban').innerHTML=banner();$('#body').innerHTML=v.body();if(v.after)v.after();
   $('#dl-by').innerHTML=opts(partners());$('#dl-cat').innerHTML=opts(cats());$('#dl-class').innerHTML=opts(classes());$('#dl-inc').innerHTML=opts(uniq([...INC_CATS,...S.income.map(i=>i.cat)]));
   if(S.openStudent)renderStudent()}
-function route(){const h=location.hash.slice(1);S.view=V[h]&&VIEWS.some(v=>v[0]===h)&&(h!=='access'||S.owner)?h:'dashboard';render(true);$('#main').scrollTop=0}
+function route(){const h=location.hash.slice(1);S.view=V[h]&&VIEWS.some(v=>v[0]===h)?h:'dashboard';render(true);$('#main').scrollTop=0}
 function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',2600)}
 
 /* ---------- saving ---------- */
@@ -664,6 +678,7 @@ document.addEventListener('click',ev=>{const b=ev.target.closest('[data-act]');i
   else if(a.startsWith('reg-'))regAct(a);
   else if(a==='mem-set'){if(S.owner)save(()=>S.db.doc('members/'+id).update({status:b.dataset.st,decidedAt:Date.now()}),b.dataset.st==='approved'?'Approved':'Access removed')}
   else if(a==='bk-save')bkSave();
+  else if(a==='sign-out'){if(window.lwAccount)window.lwAccount.signOut()}
   else if(a==='ap-ok')apApply(id);else if(a==='ap-no')apReject(id);
   else if(a==='dlg-close')closeForm();
   else if(a==='dlg-del'){if(b.dataset.sure){const cfg=FORM;save(()=>cfg.onDelete(),'Deleted',(cfg.title||'')+' – delete').then(ok=>ok&&closeForm())}else{b.dataset.sure=1;b.textContent='Click again to delete for good'}}});
@@ -679,6 +694,7 @@ route();
   try{S.dl=await window.claude.use('downloads')}catch(e){}
   if(!db){S.state='nodb';render(true);return}
   S.db=db;try{S.user=await window.claude.use('user')}catch(e){}if(S.user){try{S.owner=!!(await S.user.isOwner())}catch(e){}try{S.me=(await S.user.id())||''}catch(e){}}const names=['students','expenses','income','staff','photos','settings','requests',...(S.owner?['members']:[])];const timer=setTimeout(()=>{if(S.state==='loading'){S.state='slow';render()}},10000);
+  if(S.owner)autoImport();
   for(const n of names)db.collection(n).onSnapshot(snap=>{S[n]=snap.docs.map(d=>({...d.data(),id:d.id}));S.loaded[n]=1;if(n==='settings'&&!S.schoolDirty){const d=S.settings.find(x=>x.id==='idcard');if(d){const o={year:'',address:'',phone:''};for(const k in d)if(k!=='id')o[k]=d[k]||'';S.school=o}}
     if(names.every(k=>S.loaded[k])&&!snap.metadata.fromCache){clearTimeout(timer);S.state='ok'}else if(names.every(k=>S.loaded[k])&&S.state==='loading')S.state='ok';render()},
    ()=>{clearTimeout(timer);S.state='nodb';render()});
